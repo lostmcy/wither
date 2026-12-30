@@ -1,0 +1,3 @@
+{ "name": "wither-bot", "version": "1.0.0", "main": "bot.js",
+  "scripts": { "start": "node --env-file=.env bot.js" },
+  "dependencies": { "discord.js": "^14" } }

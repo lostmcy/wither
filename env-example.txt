@@ -1,0 +1,3 @@
+TOKEN=yahan_bot_token
+GUILD_ID=yahan_server_id
+PLAYERS_FILE=/var/www/wither/players.js
