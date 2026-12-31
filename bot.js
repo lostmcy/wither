@@ -1,7 +1,11 @@
 const fs = require("fs");
-const { Client, GatewayIntentBits, SlashCommandBuilder, Events, MessageFlags } = require("discord.js");
+const { Client, GatewayIntentBits, SlashCommandBuilder, Events, MessageFlags,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, ModalBuilder,
+  TextInputBuilder, TextInputStyle, PermissionFlagsBits } = require("discord.js");
 
-const MODES = ["Sword","Axe","UHC","Pot","NethPot","SMP","Crystal","Mace","Spear Mace"];
+const MODES = ["Sword","Axe","UHC","Pot","NethPot","SMP","Crystal","Mace","Spear Mace","Dia SMP"];
+const EMOJI = ["⚔️","🪓","🍎","🧪","🔥","🛡️","💎","🔨","🔱","💠"];
+const REGIONS = ["NA","EU","AS","AU","SA"];
 const TIERS = ["LT5","HT5","LT4","HT4","LT3","HT3","LT2","HT2","LT1","HT1"];
 const COOLDOWN = 30 * 24 * 60 * 60 * 1000;
 const DB = process.env.DB_FILE || "data.json";
@@ -35,34 +39,72 @@ const commands = [
     .addUserOption(o => o.setName("tester2").setDescription("HT3 ya upar ke liye zaroori")),
   new SlashCommandBuilder().setName("tier").setDescription("Kisi player ke tiers dekho")
     .addUserOption(o => o.setName("player").setDescription("Player").setRequired(true)),
+  new SlashCommandBuilder().setName("panel").setDescription("Test request panel bhejo (admin)")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
+  new SlashCommandBuilder().setName("queuelist").setDescription("Queue dekho (testers only)"),
 ].map(c => c.setDMPermission(false).toJSON());
+
+function panel() {
+  const embed = new EmbedBuilder().setColor(0x8b5cf6).setTitle("⚔️ Wither Tiers | Test Request")
+    .setDescription("**1.** 📝 Register dabao, IGN aur region bharo.\n**2.** Gamemode dabao aur queue join karo.\n\nGalat details di toh test cancel hoga.");
+  const buttons = MODES.map((m, n) => new ButtonBuilder().setCustomId("q:" + m).setLabel(m).setEmoji(EMOJI[n]).setStyle(ButtonStyle.Success));
+  const rows = [new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId("reg").setLabel("Register / Update Profile").setEmoji("📝").setStyle(ButtonStyle.Primary))];
+  for (let n = 0; n < buttons.length; n += 5) rows.push(new ActionRowBuilder().addComponents(buttons.slice(n, n + 5)));
+  return { embeds: [embed], components: rows };
+}
+
+function form() {
+  const field = (id, label, max) => new ActionRowBuilder().addComponents(
+    new TextInputBuilder().setCustomId(id).setLabel(label).setStyle(TextInputStyle.Short).setMaxLength(max).setRequired(true));
+  return new ModalBuilder().setCustomId("regm").setTitle("Register Profile")
+    .addComponents(field("ign", "Minecraft username", 16), field("region", "Region: NA, EU, AS, AU, SA", 2));
+}
+
+function register(i, id, ign, region) {
+  const no = content => i.reply({ content, flags: MessageFlags.Ephemeral });
+  if (!/^[A-Za-z0-9_]{3,16}$/.test(ign)) return no("IGN 3-16 letters, numbers ya _ ka hona chahiye.");
+  if (region !== undefined && !REGIONS.includes(region)) return no("Region NA, EU, AS, AU ya SA likho.");
+  if (Object.entries(db.players).some(([k, p]) => k !== id && p.ign.toLowerCase() === ign.toLowerCase()))
+    return no("Ye IGN already registered hai. Staff se baat karo.");
+  const p = db.players[id] || { tiers: {}, tested: {} };
+  if (Object.keys(p.tiers).length && p.ign !== ign) return no("Tier milne ke baad IGN sirf staff badal sakta hai.");
+  p.ign = ign;
+  if (region) p.region = region;
+  db.players[id] = p;
+  save();
+  return no(`Registered: **${ign.replace(/_/g, "\\_")}**${p.region ? ` (${p.region})` : ""}`);
+}
+
+function join(i, id, mode) {
+  const no = content => i.reply({ content, flags: MessageFlags.Ephemeral });
+  const p = db.players[id];
+  if (!p) return no("Pehle register karo.");
+  const left = (p.tested[mode] || 0) + COOLDOWN - Date.now();
+  if (left > 0) return no(`Retest ${Math.ceil(left / 86400000)} din baad.`);
+  const q = (db.queue[mode] ||= []);
+  if (!q.includes(id)) q.push(id);
+  save();
+  return no(`${mode} queue mein ho, number **${q.indexOf(id) + 1}**`);
+}
 
 async function handle(i) {
   const no = content => i.reply({ content, flags: MessageFlags.Ephemeral });
   const id = i.user.id;
 
-  if (i.commandName === "register") {
-    const ign = i.options.getString("ign").trim();
-    if (!/^[A-Za-z0-9_]{3,16}$/.test(ign)) return no("IGN 3-16 letters, numbers ya _ ka hona chahiye.");
-    if (Object.entries(db.players).some(([k, p]) => k !== id && p.ign.toLowerCase() === ign.toLowerCase()))
-      return no("Ye IGN already registered hai. Staff se baat karo.");
-    const old = db.players[id];
-    if (old && Object.keys(old.tiers).length) return no("Tier milne ke baad IGN sirf staff badal sakta hai.");
-    db.players[id] = { ign, tiers: {}, tested: {} };
-    save();
-    return no(`Registered: **${ign.replace(/_/g, "\\_")}**`);
+  if (i.commandName === "register") return register(i, id, i.options.getString("ign").trim());
+  if (i.commandName === "queue") return join(i, id, i.options.getString("mode"));
+
+  if (i.commandName === "panel") {
+    if (!i.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return no("Sirf admin.");
+    return i.reply(panel());
   }
 
-  if (i.commandName === "queue") {
-    const mode = i.options.getString("mode");
-    const p = db.players[id];
-    if (!p) return no("Pehle /register karo.");
-    const left = (p.tested[mode] || 0) + COOLDOWN - Date.now();
-    if (left > 0) return no(`Retest ${Math.ceil(left / 86400000)} din baad.`);
-    const q = (db.queue[mode] ||= []);
-    if (!q.includes(id)) q.push(id);
-    save();
-    return i.reply({ content: `<@${id}> ${mode} queue mein, number **${q.indexOf(id) + 1}**`, allowedMentions: { parse: [] } });
+  if (i.commandName === "queuelist") {
+    if (!i.member?.roles?.cache.some(r => r.name === "Tester")) return no("Sirf Tester role wale.");
+    const text = Object.entries(db.queue).filter(([, q]) => q.length)
+      .map(([m, q]) => `**${m}** (${q.length}): ` + q.slice(0, 5).map(u => `<@${u}> ${db.players[u]?.region || ""}`).join(", "));
+    return no(text.join("\n") || "Queue khali hai.");
   }
 
   if (i.commandName === "result") {
@@ -98,7 +140,16 @@ async function handle(i) {
   }
 }
 
-module.exports = { handle, db };
+async function component(i) {
+  if (i.isModalSubmit() && i.customId === "regm") {
+    const get = k => i.fields.getTextInputValue(k).trim();
+    return register(i, i.user.id, get("ign"), get("region").toUpperCase());
+  }
+  if (i.isButton() && i.customId === "reg") return i.showModal(form());
+  if (i.isButton() && i.customId.startsWith("q:")) return join(i, i.user.id, i.customId.slice(2));
+}
+
+module.exports = { handle, component, panel, form, db };
 
 if (require.main === module) {
   const client = new Client({ intents: [GatewayIntentBits.Guilds] });
@@ -108,7 +159,7 @@ if (require.main === module) {
     console.log("Online:", c.user.tag);
   });
   client.on(Events.InteractionCreate, i => {
-    if (i.isChatInputCommand()) handle(i).catch(console.error);
+    (i.isChatInputCommand() ? handle(i) : component(i)).catch(console.error);
   });
   client.login(process.env.TOKEN);
 }
